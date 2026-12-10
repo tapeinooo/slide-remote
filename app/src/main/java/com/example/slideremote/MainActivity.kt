@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationAttributes
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.VibratorManager
@@ -82,6 +84,7 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onConnectedVibrate = { vibrate() },
+                    onLostVibrate = { vibrateLost() },
                 )
             }
         }
@@ -102,6 +105,19 @@ class MainActivity : ComponentActivity() {
     private fun vibrate() {
         val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager ?: return
         vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    /** 切断の知らせ：強く3回。触覚の設定が弱くても気づけるよう、アラーム扱いにする */
+    private fun vibrateLost() {
+        val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager ?: return
+        val effect = VibrationEffect.createWaveform(
+            longArrayOf(0, 400, 150, 400, 150, 400), intArrayOf(0, 255, 0, 255, 0, 255), -1,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vm.defaultVibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        } else {
+            vm.defaultVibrator.vibrate(effect)
+        }
     }
 
     // 音量キーでスライド操作。音量パネルを出さないよう常に消費する

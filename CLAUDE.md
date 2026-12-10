@@ -21,3 +21,4 @@ https://raw.githubusercontent.com/tapeinooo/app-rules/main/RULES.md を開く）
 - 更新の知らせは接続中（発表中）は出さない。
 - 手元のビルドは JDK 17（README 参照）。Mac 標準の JDK 27 では通らない。
 - 重い作業はサブエージェント（sonnet）に任せ、設計・確認はメインで行う。返事は日本語で短く。
+- 切断の知らせ：意図せず切れたら強く3回振動し、「切断 ○回・最後 時刻」を出す。電波の強さの変更・表示は Android の制約で付けない（代わりがこれ）。

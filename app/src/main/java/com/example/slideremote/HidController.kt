@@ -35,6 +35,9 @@ sealed interface UiState {
     data class Connected(val name: String) : UiState
 }
 
+/** 切断の記録（アプリを終了すると消える） */
+data class Drops(val count: Int = 0, val lastMillis: Long = 0)
+
 data class BondedPc(val device: BluetoothDevice, val name: String, val isComputer: Boolean)
 
 /**
@@ -62,6 +65,21 @@ class HidController(private val app: Context) {
     /** 押下の送信に失敗したとき */
     private val _sendFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val sendFailures: SharedFlow<Unit> = _sendFailures
+
+    /** 意図しない切断の記録 */
+    private val _drops = MutableStateFlow(Drops())
+    val drops: StateFlow<Drops> = _drops
+
+    /** 意図せず切れた瞬間（振動用） */
+    private val _lost = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val lost: SharedFlow<Unit> = _lost
+
+    fun clearDrops() { _drops.value = Drops() }
+
+    private fun recordDrop() {
+        _drops.value = Drops(_drops.value.count + 1, System.currentTimeMillis())
+        _lost.tryEmit(Unit)
+    }
 
     private var started = false
     private var session: Session? = null
@@ -141,6 +159,8 @@ class HidController(private val app: Context) {
     private fun teardown() {
         cancelRetry()
         clearSendState()
+        // 使用中に Bluetooth のオフや登録解除で切れた場合。画面を離れたとき（started=false）は数えない
+        if (started && connected != null) recordDrop()
         connected = null
         connecting = false
         val s = session ?: return
@@ -252,6 +272,7 @@ class HidController(private val app: Context) {
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (device == connected) {
+                        recordDrop()
                         connected = null
                         clearSendState()
                     }
@@ -277,6 +298,7 @@ class HidController(private val app: Context) {
         override fun onVirtualCableUnplug(device: BluetoothDevice) {
             if (session !== s) return
             if (device != target && device != connected) return
+            if (device == connected) recordDrop()
             prefs.edit().remove(KEY_ADDRESS).apply()
             cancelRetry()
             handler.removeCallbacks(watchdog)

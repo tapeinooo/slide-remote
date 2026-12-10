@@ -54,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val Green = Color(0xFF2E7D32)
 private val Amber = Color(0xFFF9A825)
@@ -68,6 +71,7 @@ fun SlideRemoteScreen(
     onEnableBluetooth: () -> Unit,
     onDiscoverable: () -> Unit,
     onConnectedVibrate: () -> Unit,
+    onLostVibrate: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     val context = LocalContext.current
@@ -76,6 +80,9 @@ fun SlideRemoteScreen(
     LaunchedEffect(Unit) {
         controller.sendFailures.collect { Toast.makeText(context, "送信に失敗しました", Toast.LENGTH_SHORT).show() }
     }
+    val vibrateLost by rememberUpdatedState(onLostVibrate)
+    // 切れた瞬間に強く振動
+    LaunchedEffect(Unit) { controller.lost.collect { vibrateLost() } }
     // 接続した瞬間に短く振動
     LaunchedEffect(state is UiState.Connected) { if (state is UiState.Connected) vibrate() }
 
@@ -135,6 +142,14 @@ private fun MainPanel(
             TextButton(onClick = { showPair = true }) { Text("PCとペアリング", fontSize = 12.sp) }
         }
         StatusBar(state, onEnableBluetooth)
+        val drops by controller.drops.collectAsState()
+        if (drops.count > 0) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val time = SimpleDateFormat("H:mm:ss", Locale.JAPAN).format(Date(drops.lastMillis))
+                Text("切断 ${drops.count}回・最後 $time", Modifier.weight(1f), color = Color.White, fontSize = 15.sp)
+                TextButton(onClick = { controller.clearDrops() }) { Text("記録を消す", fontSize = 12.sp) }
+            }
+        }
         if (state is UiState.Disconnected || state is UiState.RegisterFailed) {
             Button(
                 onClick = { controller.reconnectNow() },
