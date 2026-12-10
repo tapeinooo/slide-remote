@@ -1,0 +1,122 @@
+package com.example.slideremote
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.VibratorManager
+import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+
+class MainActivity : ComponentActivity() {
+    private lateinit var controller: HidController
+    private var granted by mutableStateOf(false)
+    private var lastBack = 0L
+
+    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = hasPermissions()
+        if (granted) controller.start()
+    }
+    private val enableLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+    private val discoverableLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+
+    private fun hasPermissions() = PERMISSIONS.all {
+        checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        controller = (application as SlideRemoteApp).controller
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        granted = hasPermissions()
+        if (!granted) permLauncher.launch(PERMISSIONS)
+
+        // 離れると接続が切れるので、2秒以内に2回戻ると終了
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBack < 2000) {
+                    finish()
+                } else {
+                    lastBack = now
+                    Toast.makeText(this@MainActivity, "もう一度戻ると終了します", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                SlideRemoteScreen(
+                    controller = controller,
+                    granted = granted,
+                    onRequestPermission = { permLauncher.launch(PERMISSIONS) },
+                    onOpenSettings = {
+                        startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+                        )
+                    },
+                    onEnableBluetooth = { enableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) },
+                    onDiscoverable = {
+                        discoverableLauncher.launch(
+                            Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                                .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300),
+                        )
+                    },
+                    onConnectedVibrate = { vibrate() },
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        granted = hasPermissions()
+        if (granted) controller.start()
+    }
+
+    // 画面を離れると Android が HID アプリを解除するので止める
+    override fun onStop() {
+        controller.stop()
+        super.onStop()
+    }
+
+    private fun vibrate() {
+        val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager ?: return
+        vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    // 音量キーでスライド操作。音量パネルを出さないよう常に消費する
+    @SuppressLint("RestrictedApi") // super 呼び出しのみ（androidx の誤検出）
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val key = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> HidKeyboard.KEY_LEFT
+            KeyEvent.KEYCODE_VOLUME_DOWN -> HidKeyboard.KEY_RIGHT
+            else -> return super.dispatchKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) controller.send(key)
+        return true
+    }
+
+    private companion object {
+        val PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+    }
+}

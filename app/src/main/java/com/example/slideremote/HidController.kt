@@ -1,0 +1,449 @@
+package com.example.slideremote
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHidDevice
+import android.bluetooth.BluetoothHidDeviceAppSdpSettings
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.Executor
+
+sealed interface UiState {
+    data object Stopped : UiState
+    data object PermissionMissing : UiState
+    data object BluetoothOff : UiState
+    data object Registering : UiState
+    data object NoPc : UiState
+    data object RegisterFailed : UiState
+    data class Disconnected(val name: String?) : UiState
+    data class Connecting(val name: String?) : UiState
+    data class Connected(val name: String) : UiState
+}
+
+data class BondedPc(val device: BluetoothDevice, val name: String, val isComputer: Boolean)
+
+/**
+ * Bluetooth HID（キーボード）の全てを持つ。メインスレッド専用。
+ * 権限は start() で確認し、実行中に外されたら SecurityException を捕まえて PermissionMissing にする。
+ */
+@SuppressLint("MissingPermission")
+class HidController(private val app: Context) {
+
+    /** registerApp 1回分の世代。古いコールバックは session !== s で捨てる */
+    private class Session {
+        var hid: BluetoothHidDevice? = null
+        var registered = false
+        var closed = false
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val executor = Executor { handler.post(it) }
+    private val prefs = app.getSharedPreferences("slide_remote", Context.MODE_PRIVATE)
+    private val sendToken = Any()
+
+    private val _state = MutableStateFlow<UiState>(UiState.Stopped)
+    val state: StateFlow<UiState> = _state
+
+    /** 押下の送信に失敗したとき */
+    private val _sendFailures = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val sendFailures: SharedFlow<Unit> = _sendFailures
+
+    private var started = false
+    private var session: Session? = null
+    private var target: BluetoothDevice? = null
+    private var connected: BluetoothDevice? = null
+    private var connecting = false
+    private var attempt = 0
+    private var retryTask: Runnable? = null
+    private var receiverRegistered = false
+
+    private val keyQueue = ArrayDeque<Byte>()
+    private var busy = false
+
+    private val adapter: BluetoothAdapter?
+        get() = app.getSystemService(BluetoothManager::class.java)?.adapter
+
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!started) return
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                BluetoothAdapter.STATE_OFF -> {
+                    teardown()
+                    _state.value = UiState.BluetoothOff
+                }
+                BluetoothAdapter.STATE_ON -> if (session == null) begin()
+            }
+        }
+    }
+
+    private inline fun <T> guard(block: () -> T): T? =
+        try {
+            block()
+        } catch (e: SecurityException) {
+            shutdown()
+            _state.value = UiState.PermissionMissing
+            null
+        }
+
+    private fun hasPermission() =
+        app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    // ---- 開始・停止 ----
+
+    fun start() {
+        if (started) return
+        if (!hasPermission()) {
+            _state.value = UiState.PermissionMissing
+            return
+        }
+        started = true
+        if (!receiverRegistered) {
+            ContextCompat.registerReceiver(
+                app, stateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                ContextCompat.RECEIVER_EXPORTED, // Bluetooth プロセスからも届くように（保護された放送なので安全）
+            )
+            receiverRegistered = true
+        }
+        begin()
+    }
+
+    fun stop() {
+        shutdown()
+        _state.value = UiState.Stopped
+    }
+
+    private fun shutdown() {
+        started = false
+        teardown()
+        if (receiverRegistered) {
+            receiverRegistered = false
+            try { app.unregisterReceiver(stateReceiver) } catch (_: IllegalArgumentException) {}
+        }
+        target = null
+    }
+
+    /** 再試行・送信キューを止め、プロファイルを解放する（状態は呼び出し側が決める） */
+    private fun teardown() {
+        cancelRetry()
+        clearSendState()
+        connected = null
+        connecting = false
+        val s = session ?: return
+        session = null
+        s.closed = true
+        val hid = s.hid
+        s.hid = null
+        if (hid != null) {
+            try {
+                hid.unregisterApp() // 登録の返事待ちでも必ず解除する
+                adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, hid)
+            } catch (_: SecurityException) {
+            } catch (_: RuntimeException) {
+            }
+        }
+    }
+
+    private fun begin() {
+        val ad = adapter
+        if (ad == null || !ad.isEnabled) {
+            _state.value = UiState.BluetoothOff
+            return
+        }
+        _state.value = UiState.Registering
+        val s = Session()
+        session = s
+        // HID 非対応の端末では返事が来ないことがある
+        handler.postDelayed({ if (session === s && !s.registered) registrationFailed() }, REGISTER_TIMEOUT_MS)
+        val ok = guard {
+            ad.getProfileProxy(app, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    val hid = proxy as? BluetoothHidDevice ?: return
+                    if (session !== s || s.closed) {
+                        // 止めた後に遅れて届いたものは閉じる
+                        try { ad.closeProfileProxy(BluetoothProfile.HID_DEVICE, hid) } catch (_: RuntimeException) {}
+                        return
+                    }
+                    s.hid = hid
+                    registerApp(s, hid)
+                }
+
+                override fun onServiceDisconnected(profile: Int) {
+                    if (session !== s) return
+                    s.hid = null
+                    s.registered = false
+                    registrationFailed()
+                }
+            }, BluetoothProfile.HID_DEVICE)
+        }
+        if (ok == false) registrationFailed()
+    }
+
+    private fun registerApp(s: Session, hid: BluetoothHidDevice) {
+        val sdp = BluetoothHidDeviceAppSdpSettings(
+            "Slide Remote", "PowerPoint remote", "SlideRemote",
+            BluetoothHidDevice.SUBCLASS1_KEYBOARD, HidKeyboard.DESCRIPTOR,
+        )
+        val ok = guard { hid.registerApp(sdp, null, null, executor, callback(s)) }
+        if (ok == false) registrationFailed()
+    }
+
+    /** 登録の失敗：作り直しをバックオフで繰り返す */
+    private fun registrationFailed() {
+        if (!started) return
+        teardown()
+        _state.value = UiState.RegisterFailed
+        scheduleRetry {
+            if (started && session == null) begin()
+        }
+    }
+
+    // ---- コールバック ----
+
+    private fun callback(s: Session) = object : BluetoothHidDevice.Callback() {
+        override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+            if (session !== s) return
+            if (!registered) {
+                s.registered = false
+                registrationFailed()
+                return
+            }
+            s.registered = true
+            attempt = 0
+            val hid = s.hid ?: return
+            val existing = guard { hid.connectedDevices.firstOrNull() }
+            if (existing != null) {
+                adopt(existing)
+                return
+            }
+            val saved = prefs.getString(KEY_ADDRESS, null)
+            val bonded = saved?.let { addr -> guard { adapter?.bondedDevices?.firstOrNull { it.address == addr } } }
+            if (bonded == null) {
+                _state.value = UiState.NoPc
+            } else {
+                target = bonded
+                connectTarget()
+            }
+        }
+
+        override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
+            if (session !== s) return
+            when (state) {
+                BluetoothProfile.STATE_CONNECTED -> adopt(device)
+                BluetoothProfile.STATE_CONNECTING -> {
+                    if (target != null && target != device) return
+                    target = device
+                    cancelRetry()
+                    markConnecting()
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    if (device == connected) {
+                        connected = null
+                        clearSendState()
+                    }
+                    if (device != target) return
+                    connecting = false
+                    handler.removeCallbacks(watchdog)
+                    _state.value = UiState.Disconnected(nameOf(device))
+                    scheduleRetry { connectTarget() }
+                }
+            }
+        }
+
+        override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
+            if (session !== s) return
+            guard { s.hid?.replyReport(device, type, id, HidKeyboard.releaseReport()) }
+        }
+
+        override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray?) {
+            if (session !== s) return
+            guard { s.hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
+        }
+
+        override fun onVirtualCableUnplug(device: BluetoothDevice) {
+            if (session !== s) return
+            if (device != target && device != connected) return
+            prefs.edit().remove(KEY_ADDRESS).apply()
+            cancelRetry()
+            handler.removeCallbacks(watchdog)
+            clearSendState()
+            target = null
+            connected = null
+            connecting = false
+            _state.value = UiState.NoPc
+        }
+    }
+
+    // ---- 接続 ----
+
+    /** 接続できた機器を相手として採用する */
+    private fun adopt(device: BluetoothDevice) {
+        target = device
+        connected = device
+        connecting = false
+        attempt = 0
+        cancelRetry()
+        handler.removeCallbacks(watchdog)
+        prefs.edit().putString(KEY_ADDRESS, device.address).apply()
+        _state.value = UiState.Connected(nameOf(device))
+        guard { session?.hid?.sendReport(device, HidKeyboard.REPORT_ID, HidKeyboard.releaseReport()) }
+    }
+
+    private fun markConnecting() {
+        connecting = true
+        _state.value = UiState.Connecting(target?.let { nameOf(it) })
+        handler.removeCallbacks(watchdog)
+        handler.postDelayed(watchdog, WATCHDOG_MS)
+    }
+
+    private val watchdog = Runnable {
+        val t = target
+        if (!started || connected != null || t == null) return@Runnable
+        connecting = false
+        guard { session?.hid?.disconnect(t) }
+        _state.value = UiState.Disconnected(nameOf(t))
+        scheduleRetry { connectTarget() }
+    }
+
+    private fun connectTarget() {
+        val s = session ?: return
+        val hid = s.hid ?: return
+        val t = target
+        if (!started || !s.registered) return
+        if (t == null) {
+            _state.value = UiState.NoPc
+            return
+        }
+        if (connected == t || connecting) return
+        val ok = guard { hid.connect(t) } ?: return
+        if (ok) {
+            markConnecting()
+        } else {
+            _state.value = UiState.Disconnected(nameOf(t))
+            scheduleRetry { connectTarget() }
+        }
+    }
+
+    private fun scheduleRetry(action: () -> Unit) {
+        if (!started || retryTask != null) return
+        val task = Runnable {
+            retryTask = null
+            action()
+        }
+        retryTask = task
+        handler.postDelayed(task, ReconnectPolicy.delayMs(attempt++))
+    }
+
+    private fun cancelRetry() {
+        retryTask?.let { handler.removeCallbacks(it) }
+        retryTask = null
+    }
+
+    fun reconnectNow() {
+        if (!started) return
+        attempt = 0
+        cancelRetry()
+        if (session?.registered == true) connectTarget() else {
+            teardown()
+            begin()
+        }
+    }
+
+    // ---- PC選択 ----
+
+    fun bondedDevices(): List<BondedPc> {
+        val list = guard { adapter?.bondedDevices?.toList() } ?: return emptyList()
+        return list.map {
+            BondedPc(
+                it, nameOf(it),
+                it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.COMPUTER,
+            )
+        }.sortedByDescending { it.isComputer }
+    }
+
+    fun selectDevice(device: BluetoothDevice) {
+        val hid = session?.hid ?: return
+        if (session?.registered != true) return
+        val old = target
+        if (old != null && old != device) guard { hid.disconnect(old) }
+        if (connected != null && connected != device) {
+            connected = null
+            clearSendState()
+        }
+        target = device
+        prefs.edit().putString(KEY_ADDRESS, device.address).apply()
+        attempt = 0
+        cancelRetry()
+        connecting = false
+        handler.removeCallbacks(watchdog)
+        if (connected == device) _state.value = UiState.Connected(nameOf(device)) else connectTarget()
+    }
+
+    private fun nameOf(d: BluetoothDevice): String = guard { d.name } ?: d.address
+
+    // ---- 送信 ----
+
+    /** 接続中のみ受け付ける。切断中のキーは捨てる（後でまとめて動かないように） */
+    fun send(key: Byte): Boolean {
+        if (connected == null || session?.hid == null) return false
+        keyQueue.addLast(key)
+        if (!busy) pump()
+        return true
+    }
+
+    private fun pump() {
+        val d = connected
+        val hid = session?.hid
+        val key = keyQueue.removeFirstOrNull()
+        if (d == null || hid == null || key == null) {
+            busy = false
+            return
+        }
+        busy = true
+        val ok = guard { hid.sendReport(d, HidKeyboard.REPORT_ID, HidKeyboard.pressReport(key)) } ?: return
+        if (!ok) {
+            _sendFailures.tryEmit(Unit)
+            handler.postDelayed({ pump() }, sendToken, GAP_MS)
+        } else {
+            handler.postDelayed({ release(d, 0) }, sendToken, GAP_MS)
+        }
+    }
+
+    private fun release(d: BluetoothDevice, tries: Int) {
+        val hid = session?.hid
+        if (connected != d || hid == null) return
+        val ok = guard { hid.sendReport(d, HidKeyboard.REPORT_ID, HidKeyboard.releaseReport()) } ?: return
+        if (!ok && tries < 3) {
+            handler.postDelayed({ release(d, tries + 1) }, sendToken, GAP_MS)
+        } else {
+            handler.postDelayed({ pump() }, sendToken, GAP_MS)
+        }
+    }
+
+    private fun clearSendState() {
+        handler.removeCallbacksAndMessages(sendToken)
+        keyQueue.clear()
+        busy = false
+    }
+
+    private companion object {
+        const val KEY_ADDRESS = "last_address"
+        const val REGISTER_TIMEOUT_MS = 8_000L
+        const val WATCHDOG_MS = 12_000L
+        const val GAP_MS = 20L
+    }
+}
