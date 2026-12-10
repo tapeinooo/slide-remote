@@ -75,7 +75,7 @@ internal fun androidx.compose.foundation.layout.ColumnScope.NotesBody(
             Text("カンペだけ動かす", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, end = 4.dp))
             TextButton({ store.prevSlide() }, contentPadding = tight) { Text("◀", fontSize = 16.sp) }
             TextButton({ store.nextSlide() }, contentPadding = tight) { Text("▶", fontSize = 16.sp) }
-            TextButton({ confirmStart = true }, contentPadding = tight) { Text("最初へ", fontSize = 12.sp) }
+            TextButton({ confirmStart = true }, contentPadding = tight) { Text("カンペを最初へ", fontSize = 12.sp) }
             TextButton({ store.setFont(font - 2) }, contentPadding = tight) { Text("A−", fontSize = 12.sp) }
             TextButton({ store.setFont(font + 2) }, contentPadding = tight) { Text("A＋", fontSize = 12.sp) }
             TextButton(pick, enabled = !importing, contentPadding = tight) { Text("別のファイル", fontSize = 12.sp) }
@@ -105,7 +105,7 @@ internal fun androidx.compose.foundation.layout.ColumnScope.NotesBody(
         SlideKey("← 戻る", connected, Modifier.weight(0.35f).fillMaxSize(), Color(0xFF455A64), 26) { controller.send(HidKeyboard.KEY_LEFT) }
         SlideKey("次へ →", connected, Modifier.weight(0.65f).fillMaxSize(), Color(0xFF1565C0), 40) { controller.send(HidKeyboard.KEY_RIGHT) }
     }
-    SlideKey("黒画面（B）", connected, Modifier.height(48.dp), Color(0xFF37474F), 18) { controller.send(HidKeyboard.KEY_B) }
+    ToolKeys(controller, connected, oneRow = true)
 
     if (confirmStart) {
         AlertDialog(

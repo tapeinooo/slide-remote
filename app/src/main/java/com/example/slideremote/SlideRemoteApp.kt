@@ -13,11 +13,13 @@ class SlideRemoteApp : Application() {
         super.onCreate()
         controller = HidController(this)
         notes = NotesStore(this)
-        // 送れたキーでカンペの位置を動かす（Bは動かさない）
+        // 送れたキーでカンペの位置を動かす（B・F・Esc は動かさない）
         controller.onKeySent = { key ->
             when (key) {
                 HidKeyboard.KEY_RIGHT -> notes.next()
                 HidKeyboard.KEY_LEFT -> notes.prev()
+                HidKeyboard.KEY_HOME, HidKeyboard.KEY_F5 -> notes.toStart()
+                HidKeyboard.KEY_END -> notes.toLastSlide()
             }
         }
     }

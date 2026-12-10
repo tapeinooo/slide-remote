@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -24,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,12 +41,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +64,7 @@ import java.util.Locale
 private val Green = Color(0xFF2E7D32)
 private val Amber = Color(0xFFF9A825)
 private val Red = Color(0xFFC62828)
+private const val HOLD_MS = 700L
 
 @Composable
 fun SlideRemoteScreen(
@@ -143,8 +148,8 @@ private fun MainPanel(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { showPicker = true }) { Text("PCを選ぶ", fontSize = 12.sp) }
             TextButton(onClick = { notes.setNotesMode(!notesMode) }) { Text(if (notesMode) "ボタンだけ" else "カンペ", fontSize = 12.sp) }
-            TextButton(onClick = { showUpdate = true }) { Text("版 ${BuildConfig.VERSION_NAME}", fontSize = 12.sp) }
-            TextButton(onClick = { showPair = true }) { Text("PCとペアリング", fontSize = 12.sp) }
+            TextButton(onClick = { showUpdate = true }) { Text("設定 ${BuildConfig.VERSION_NAME}", fontSize = 12.sp) }
+            TextButton(onClick = { showPair = true }) { Text("ペアリング", fontSize = 12.sp) }
         }
         StatusBar(state, onEnableBluetooth, compact = notesMode)
         val drops by controller.drops.collectAsState()
@@ -166,7 +171,7 @@ private fun MainPanel(
         } else {
             SlideKey("次へ →", connected, Modifier.weight(0.60f), Color(0xFF1565C0), 56) { controller.send(HidKeyboard.KEY_RIGHT) }
             SlideKey("← 戻る", connected, Modifier.weight(0.25f), Color(0xFF455A64), 36) { controller.send(HidKeyboard.KEY_LEFT) }
-            SlideKey("黒画面（B）", connected, Modifier.weight(0.15f), Color(0xFF37474F), 22) { controller.send(HidKeyboard.KEY_B) }
+            ToolKeys(controller, connected, oneRow = false)
         }
     }
 
@@ -174,7 +179,16 @@ private fun MainPanel(
     if (showUpdate) {
         AlertDialog(
             onDismissRequest = { showUpdate = false },
-            text = { UpdateSection() },
+            text = {
+                val debounce by controller.debounce.collectAsState()
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    UpdateSection()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("連打よけ（0.3秒以内の連続入力を無視）", Modifier.weight(1f))
+                        Switch(checked = debounce, onCheckedChange = { controller.setDebounce(it) })
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = { showUpdate = false }) { Text("閉じる") } },
         )
     }
@@ -223,7 +237,34 @@ private fun StatusBar(state: UiState, onEnableBluetooth: () -> Unit, compact: Bo
             ) { Text("Bluetoothをオンにする") }
         }
         if (state == UiState.NoPc) {
-            Text("「PCとペアリング」か「PCを選ぶ」で登録してください", fontSize = 13.sp, color = Color.White, textAlign = TextAlign.Center)
+            Text("「ペアリング」か「PCを選ぶ」で登録してください", fontSize = 13.sp, color = Color.White, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** 小さめの操作ボタン。終了（Esc）だけ長押し */
+@Composable
+internal fun ToolKeys(controller: HidController, connected: Boolean, oneRow: Boolean) {
+    val keys = listOf(
+        "黒画面\nB" to HidKeyboard.KEY_B,
+        "全画面\nF" to HidKeyboard.KEY_F,
+        "開始\nF5" to HidKeyboard.KEY_F5,
+        "最初へ" to HidKeyboard.KEY_HOME,
+        "最後へ" to HidKeyboard.KEY_END,
+        "終了\n長押し" to HidKeyboard.KEY_ESC,
+    )
+    keys.chunked(if (oneRow) 6 else 3).forEach { row ->
+        Row(
+            Modifier.fillMaxWidth().height(if (oneRow) 52.dp else 60.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (oneRow) 5.dp else 10.dp),
+        ) {
+            row.forEach { (label, key) ->
+                val esc = key == HidKeyboard.KEY_ESC
+                SlideKey(
+                    label, connected, Modifier.weight(1f).fillMaxSize(),
+                    if (esc) Color(0xFF6D3B3B) else Color(0xFF37474F), if (oneRow) 12 else 16, hold = esc,
+                ) { controller.send(key) }
+            }
         }
     }
 }
@@ -236,6 +277,7 @@ internal fun SlideKey(
     modifier: Modifier,
     color: Color,
     sizeSp: Int,
+    hold: Boolean = false,
     onPress: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -249,7 +291,8 @@ internal fun SlideKey(
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 if (!enabled) disabled()
-                onClick(label = label) { if (enabled) press(); enabled }
+                if (hold) onLongClick(label = label) { if (enabled) press(); enabled }
+                else onClick(label = label) { if (enabled) press(); enabled }
             }
             .pointerInput(enabled) {
                 pressed = false
@@ -257,16 +300,27 @@ internal fun SlideKey(
                 awaitEachGesture {
                     awaitFirstDown()
                     pressed = true
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    press()
-                    waitForUpOrCancellation()
+                    if (hold) {
+                        // 長押しのときだけ送る（途中で離す・指が外れると何もしない）
+                        try {
+                            withTimeout(HOLD_MS) { waitForUpOrCancellation() }
+                        } catch (_: PointerEventTimeoutCancellationException) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            press()
+                            waitForUpOrCancellation()
+                        }
+                    } else {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        press()
+                        waitForUpOrCancellation()
+                    }
                     pressed = false
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            label, fontSize = sizeSp.sp, fontWeight = FontWeight.Bold,
+            label, fontSize = sizeSp.sp, lineHeight = (sizeSp * 1.25f).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
             color = if (enabled) Color.White else Color(0xFF6B7078),
         )
     }
@@ -280,7 +334,7 @@ private fun PickerDialog(controller: HidController, onDismiss: () -> Unit) {
         title = { Text("PCを選ぶ") },
         text = {
             if (list.isEmpty()) {
-                Text("ペアリング済みの機器がありません。先に「PCとペアリング」をしてください。")
+                Text("ペアリング済みの機器がありません。先に「ペアリング」をしてください。")
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     list.forEach {

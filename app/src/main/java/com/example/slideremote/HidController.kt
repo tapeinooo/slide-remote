@@ -16,6 +16,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +91,16 @@ class HidController(private val app: Context) {
     private var retryTask: Runnable? = null
     private var receiverRegistered = false
 
+    private val gate = KeyGate()
+    private val _debounce = MutableStateFlow(prefs.getBoolean(KEY_DEBOUNCE, true))
+    /** 0.3秒以内の連続入力を無視するか */
+    val debounce: StateFlow<Boolean> = _debounce
+
+    fun setDebounce(on: Boolean) {
+        _debounce.value = on
+        prefs.edit().putBoolean(KEY_DEBOUNCE, on).apply()
+    }
+
     private val keyQueue = ArrayDeque<Byte>()
     private var busy = false
 
@@ -158,6 +169,7 @@ class HidController(private val app: Context) {
     /** 再試行・送信キューを止め、プロファイルを解放する（状態は呼び出し側が決める） */
     private fun teardown() {
         cancelRetry()
+        val pressedOn = connected.takeIf { busy }
         clearSendState()
         // 使用中に Bluetooth のオフや登録解除で切れた場合。画面を離れたとき（started=false）は数えない
         if (started && connected != null) recordDrop()
@@ -170,6 +182,8 @@ class HidController(private val app: Context) {
         s.hid = null
         if (hid != null) {
             try {
+                // 押したままで終わらないように
+                if (pressedOn != null) hid.sendReport(pressedOn, HidKeyboard.REPORT_ID, HidKeyboard.releaseReport())
                 hid.unregisterApp() // 登録の返事待ちでも必ず解除する
                 adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, hid)
             } catch (_: SecurityException) {
@@ -422,6 +436,7 @@ class HidController(private val app: Context) {
     /** 接続中のみ受け付ける。切断中のキーは捨てる（後でまとめて動かないように） */
     fun send(key: Byte): Boolean {
         if (connected == null || session?.hid == null) return false
+        if (_debounce.value && !gate.accept(SystemClock.elapsedRealtime())) return false
         keyQueue.addLast(key)
         if (!busy) pump()
         return true
@@ -453,7 +468,7 @@ class HidController(private val app: Context) {
         val hid = session?.hid
         if (connected != d || hid == null) return
         val ok = guard { hid.sendReport(d, HidKeyboard.REPORT_ID, HidKeyboard.releaseReport()) } ?: return
-        if (!ok && tries < 3) {
+        if (!ok && tries < RELEASE_TRIES) {
             handler.postDelayed({ release(d, tries + 1) }, sendToken, GAP_MS)
         } else {
             handler.postDelayed({ pump() }, sendToken, GAP_MS)
@@ -467,6 +482,8 @@ class HidController(private val app: Context) {
     }
 
     private companion object {
+        const val KEY_DEBOUNCE = "debounce"
+        const val RELEASE_TRIES = 25
         const val KEY_ADDRESS = "last_address"
         const val REGISTER_TIMEOUT_MS = 8_000L
         const val WATCHDOG_MS = 12_000L

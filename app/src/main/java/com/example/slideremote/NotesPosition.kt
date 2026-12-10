@@ -14,6 +14,9 @@ class NotesPosition(clicks: List<Int>) {
 
     val slideCount get() = starts.size
 
+    /** 最後のスライドの最初 */
+    val lastSlide get() = starts.lastOrNull() ?: 0
+
     fun clamp(pos: Int) = pos.coerceIn(0, last)
 
     /** 位置 -> スライド番号（0始まり）。おわり は -1 */

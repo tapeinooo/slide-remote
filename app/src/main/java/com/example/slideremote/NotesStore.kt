@@ -69,6 +69,7 @@ class NotesStore(private val app: Context) {
     fun prev() = move { l, p -> l.prev(p) }
     fun nextSlide() = move { l, p -> l.nextSlide(p) }
     fun prevSlide() = move { l, p -> l.prevSlide(p) }
+    fun toLastSlide() = move { l, _ -> l.lastSlide }
     fun toStart() = move { _, _ -> 0 }
 
     fun setNotesMode(on: Boolean) {

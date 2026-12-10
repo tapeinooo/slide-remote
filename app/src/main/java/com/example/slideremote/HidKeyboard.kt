@@ -6,6 +6,11 @@ object HidKeyboard {
     const val KEY_RIGHT: Byte = 0x4F
     const val KEY_LEFT: Byte = 0x50
     const val KEY_B: Byte = 0x05
+    const val KEY_F: Byte = 0x09
+    const val KEY_ESC: Byte = 0x29
+    const val KEY_F5: Byte = 0x3E
+    const val KEY_HOME: Byte = 0x4A
+    const val KEY_END: Byte = 0x4D
 
     /** ブート形式キーボード＋レポートID 1 */
     val DESCRIPTOR: ByteArray = intArrayOf(
