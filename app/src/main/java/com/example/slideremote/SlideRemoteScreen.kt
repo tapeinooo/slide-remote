@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val Green = Color(0xFF2E7D32)
 private val Amber = Color(0xFFF9A825)
@@ -117,12 +119,19 @@ private fun MainPanel(
 ) {
     var showPicker by remember { mutableStateOf(false) }
     var showPair by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
     val connected = state is UiState.Connected
 
+    // 起動時に新しい版を確かめる
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Updater.check() } }
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 発表中（接続中）は更新の知らせを出さない
+        if (!connected) UpdateBanner()
         // 誤タップしにくいよう小さくして最上部に置く
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { showPicker = true }) { Text("PCを選ぶ", fontSize = 12.sp) }
+            TextButton(onClick = { showUpdate = true }) { Text("版 ${BuildConfig.VERSION_NAME}", fontSize = 12.sp) }
             TextButton(onClick = { showPair = true }) { Text("PCとペアリング", fontSize = 12.sp) }
         }
         StatusBar(state, onEnableBluetooth)
@@ -138,6 +147,13 @@ private fun MainPanel(
     }
 
     if (showPicker) PickerDialog(controller) { showPicker = false }
+    if (showUpdate) {
+        AlertDialog(
+            onDismissRequest = { showUpdate = false },
+            text = { UpdateSection() },
+            confirmButton = { TextButton(onClick = { showUpdate = false }) { Text("閉じる") } },
+        )
+    }
     if (showPair) {
         AlertDialog(
             onDismissRequest = { showPair = false },

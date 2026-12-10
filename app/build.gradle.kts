@@ -4,6 +4,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// GitHub Actions の実行番号を版の番号にする（Releases のタグは v＋versionName）
+val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+val versionOffset = (project.findProperty("versionOffset") as String?)?.toIntOrNull() ?: 0
+val versionMajor = (project.findProperty("versionMajor") as String?)?.toIntOrNull() ?: 1
+val appVersionName = "$versionMajor.0.$buildNumber"
+// build.yml がリリースのタグを作るのに使う
+tasks.register("printVersionName") { doLast { println(appVersionName) } }
+
 android {
     namespace = "com.example.slideremote"
     compileSdk = 35
@@ -12,8 +20,27 @@ android {
         applicationId = "com.example.slideremote"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = buildNumber + versionOffset
+        versionName = appVersionName
+    }
+
+    // 鍵のファイルはリポジトリに入れない（Actions が Secret から作る。控えは ~/keys/slide-remote-release.keystore）
+    signingConfigs {
+        create("release") {
+            storeFile = file("release.keystore")
+            storePassword = "slideremote"
+            keyAlias = "slideremote"
+            keyPassword = "slideremote"
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
+        }
+        debug { signingConfig = signingConfigs.getByName("release") }
     }
 
     compileOptions {
@@ -25,6 +52,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions {
         unitTests.isReturnDefaultValues = true

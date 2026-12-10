@@ -13,8 +13,12 @@ Android スマホを Bluetooth キーボードとして Windows PC につなぎ�
 JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-## スマホに入れる
+手元でビルドするときは、先に `~/keys/slide-remote-release.keystore` を `app/release.keystore` に写す（コミットしない）。
 
-```sh
-/opt/homebrew/share/android-commandlinetools/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+## スマホに入れる・更新する
+
+[Releases](https://github.com/tapeinooo/slide-remote/releases/latest) の APK をスマホで開いて入れる。次からはアプリの中の「版」→「更新を確認」で更新できる。
+
+## 通信
+
+アプリの更新を GitHub に確かめるときだけインターネットを使う。
