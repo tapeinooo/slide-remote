@@ -427,6 +427,9 @@ class HidController(private val app: Context) {
         return true
     }
 
+    /** キーを送れたときに呼ばれる（カンペの位置の追跡用） */
+    var onKeySent: ((Byte) -> Unit)? = null
+
     private fun pump() {
         val d = connected
         val hid = session?.hid
@@ -441,6 +444,7 @@ class HidController(private val app: Context) {
             _sendFailures.tryEmit(Unit)
             handler.postDelayed({ pump() }, sendToken, GAP_MS)
         } else {
+            onKeySent?.invoke(key)
             handler.postDelayed({ release(d, 0) }, sendToken, GAP_MS)
         }
     }

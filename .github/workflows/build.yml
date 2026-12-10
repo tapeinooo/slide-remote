@@ -43,5 +43,5 @@ jobs:
           TAG="v${NAME}"
           APK="${{ github.event.repository.name }}-${TAG}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK"
-          git log -1 --pretty=%B > notes.txt
+          git log -1 --pretty=%B | sed -E '/^(Co-Authored-By|Claude-Session):/d' > notes.txt
           gh release create "$TAG" "$APK" --title "$TAG" --notes-file notes.txt --target "${{ github.sha }}"

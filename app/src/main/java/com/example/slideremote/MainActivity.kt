@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +19,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +39,9 @@ class MainActivity : ComponentActivity() {
         granted = hasPermissions()
         if (granted) controller.start()
     }
+    private val pickLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) (application as SlideRemoteApp).notes.import(uri)
+    }
     private val enableLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     private val discoverableLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
 
@@ -47,7 +52,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = (application as SlideRemoteApp).controller
-        enableEdgeToEdge()
+        val bar = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(bar, bar)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         granted = hasPermissions()
         if (!granted) permLauncher.launch(PERMISSIONS)
@@ -69,6 +75,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 SlideRemoteScreen(
                     controller = controller,
+                    notes = (application as SlideRemoteApp).notes,
+                    onPickFile = { pickLauncher.launch(arrayOf("*/*")) },
                     granted = granted,
                     onRequestPermission = { permLauncher.launch(PERMISSIONS) },
                     onOpenSettings = {

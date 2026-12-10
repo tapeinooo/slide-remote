@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +64,8 @@ private val Red = Color(0xFFC62828)
 @Composable
 fun SlideRemoteScreen(
     controller: HidController,
+    notes: NotesStore,
+    onPickFile: () -> Unit,
     granted: Boolean,
     onRequestPermission: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -96,7 +97,7 @@ fun SlideRemoteScreen(
         if (!granted || state == UiState.PermissionMissing) {
             PermissionPanel(onRequestPermission, onOpenSettings)
         } else {
-            MainPanel(controller, state, onEnableBluetooth, onDiscoverable)
+            MainPanel(controller, notes, onPickFile, state, onEnableBluetooth, onDiscoverable)
         }
     }
 }
@@ -120,6 +121,8 @@ private fun PermissionPanel(onRequest: () -> Unit, onSettings: () -> Unit) {
 @Composable
 private fun MainPanel(
     controller: HidController,
+    notes: NotesStore,
+    onPickFile: () -> Unit,
     state: UiState,
     onEnableBluetooth: () -> Unit,
     onDiscoverable: () -> Unit,
@@ -128,6 +131,7 @@ private fun MainPanel(
     var showPair by remember { mutableStateOf(false) }
     var showUpdate by remember { mutableStateOf(false) }
     val connected = state is UiState.Connected
+    val notesMode by notes.notesMode.collectAsState()
 
     // 起動時に新しい版を確かめる
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Updater.check() } }
@@ -138,10 +142,11 @@ private fun MainPanel(
         // 誤タップしにくいよう小さくして最上部に置く
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { showPicker = true }) { Text("PCを選ぶ", fontSize = 12.sp) }
+            TextButton(onClick = { notes.setNotesMode(!notesMode) }) { Text(if (notesMode) "ボタンだけ" else "カンペ", fontSize = 12.sp) }
             TextButton(onClick = { showUpdate = true }) { Text("版 ${BuildConfig.VERSION_NAME}", fontSize = 12.sp) }
             TextButton(onClick = { showPair = true }) { Text("PCとペアリング", fontSize = 12.sp) }
         }
-        StatusBar(state, onEnableBluetooth)
+        StatusBar(state, onEnableBluetooth, compact = notesMode)
         val drops by controller.drops.collectAsState()
         if (drops.count > 0) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -156,9 +161,13 @@ private fun MainPanel(
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("再接続", fontSize = 18.sp) }
         }
-        SlideKey("次へ →", connected, 0.60f, Color(0xFF1565C0), 56) { controller.send(HidKeyboard.KEY_RIGHT) }
-        SlideKey("← 戻る", connected, 0.25f, Color(0xFF455A64), 36) { controller.send(HidKeyboard.KEY_LEFT) }
-        SlideKey("黒画面（B）", connected, 0.15f, Color(0xFF37474F), 22) { controller.send(HidKeyboard.KEY_B) }
+        if (notesMode) {
+            NotesBody(notes, controller, connected, onPickFile)
+        } else {
+            SlideKey("次へ →", connected, Modifier.weight(0.60f), Color(0xFF1565C0), 56) { controller.send(HidKeyboard.KEY_RIGHT) }
+            SlideKey("← 戻る", connected, Modifier.weight(0.25f), Color(0xFF455A64), 36) { controller.send(HidKeyboard.KEY_LEFT) }
+            SlideKey("黒画面（B）", connected, Modifier.weight(0.15f), Color(0xFF37474F), 22) { controller.send(HidKeyboard.KEY_B) }
+        }
     }
 
     if (showPicker) PickerDialog(controller) { showPicker = false }
@@ -188,7 +197,7 @@ private fun MainPanel(
 }
 
 @Composable
-private fun StatusBar(state: UiState, onEnableBluetooth: () -> Unit) {
+private fun StatusBar(state: UiState, onEnableBluetooth: () -> Unit, compact: Boolean = false) {
     val (text, color) = when (state) {
         is UiState.Connected -> "接続中：${state.name}" to Green
         is UiState.Connecting -> "接続しています…" to Amber
@@ -200,11 +209,11 @@ private fun StatusBar(state: UiState, onEnableBluetooth: () -> Unit) {
         UiState.PermissionMissing -> "許可がありません" to Red
     }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(color).padding(14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(color).padding(if (compact) 6.dp else 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+            text, fontSize = if (compact) 15.sp else 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
             color = if (color == Amber) Color.Black else Color.White,
         )
         if (state == UiState.BluetoothOff) {
@@ -221,10 +230,10 @@ private fun StatusBar(state: UiState, onEnableBluetooth: () -> Unit) {
 
 /** 押した瞬間に反応する大ボタン。アクセシビリティ用の onClick は別経路なので二重に動かない */
 @Composable
-private fun ColumnScope.SlideKey(
+internal fun SlideKey(
     label: String,
     enabled: Boolean,
-    weight: Float,
+    modifier: Modifier,
     color: Color,
     sizeSp: Int,
     onPress: () -> Unit,
@@ -233,8 +242,7 @@ private fun ColumnScope.SlideKey(
     val press by rememberUpdatedState(onPress)
     var pressed by remember { mutableStateOf(false) }
     Box(
-        Modifier
-            .weight(weight)
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(if (!enabled) Color(0xFF2A2D33) else if (pressed) color.copy(alpha = 0.6f) else color)
