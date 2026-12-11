@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHidDevice
+import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -104,6 +105,8 @@ class HidController(private val app: Context) {
         while (logs.size > 120) logs.removeFirst()
     }
 
+    fun note(s: String) = log(s)
+
     fun logText(): String =
         "版 ${BuildConfig.VERSION_NAME} / ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE}\n" +
             logs.joinToString("\n")
@@ -149,6 +152,18 @@ class HidController(private val app: Context) {
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!started) return
+            if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) {
+                @Suppress("DEPRECATION")
+                val d = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                // 電波のつながり（ACL）ごと切れたのか、キーボードだけ切れたのかを見分ける
+                when (intent.action) {
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> log("電波 接続 ${tag(d)}")
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> log("電波 切断 ${tag(d)}")
+                    BluetoothDevice.ACTION_BOND_STATE_CHANGED -> log("登録の変化 ${tag(d)}")
+                }
+                return
+            }
+            log("Bluetooth状態=${intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)}")
             when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
                 BluetoothAdapter.STATE_OFF -> {
                     teardown()
@@ -174,7 +189,12 @@ class HidController(private val app: Context) {
     // ---- 開始・停止 ----
 
     fun start() {
-        if (started) return
+        if (started) {
+            note("画面に戻った")
+            // 離れている間に登録が消えていたら、すぐ登録し直す
+            if (session?.registered != true) reconnectNow()
+            return
+        }
         if (!hasPermission()) {
             _state.value = UiState.PermissionMissing
             return
@@ -183,7 +203,12 @@ class HidController(private val app: Context) {
         log("開始")
         if (!receiverRegistered) {
             ContextCompat.registerReceiver(
-                app, stateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                app, stateReceiver,
+                IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply {
+                    addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                    addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                    addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+                },
                 ContextCompat.RECEIVER_EXPORTED, // Bluetooth プロセスからも届くように（保護された放送なので安全）
             )
             receiverRegistered = true
@@ -192,7 +217,7 @@ class HidController(private val app: Context) {
     }
 
     fun stop() {
-        log("停止（画面を離れた）")
+        log("停止")
         setShortCount(0)
         shutdown()
         _state.value = UiState.Stopped
@@ -276,7 +301,11 @@ class HidController(private val app: Context) {
             "Slide Remote", "PowerPoint remote", "SlideRemote",
             BluetoothHidDevice.SUBCLASS1_KEYBOARD, HidKeyboard.DESCRIPTOR,
         )
-        val ok = guard { hid.registerApp(sdp, null, null, executor, callback(s)) }
+        // 既定値まかせだと不安定な端末があるため、一般的なキーボードの値を明示する
+        val qos = BluetoothHidDeviceAppQosSettings(
+            BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT, 800, 9, 0, 11250, BluetoothHidDeviceAppQosSettings.MAX,
+        )
+        val ok = guard { hid.registerApp(sdp, null, qos, executor, callback(s)) }
         if (ok == false) registrationFailed()
     }
 
@@ -371,6 +400,14 @@ class HidController(private val app: Context) {
             if (session !== s) return
             log("SetReport type=$type id=$id")
             guard { s.hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
+        }
+
+        override fun onSetProtocol(device: BluetoothDevice, protocol: Byte) {
+            if (session === s) log("SetProtocol=$protocol")
+        }
+
+        override fun onInterruptData(device: BluetoothDevice, reportId: Byte, data: ByteArray?) {
+            if (session === s) log("PCから受信 id=$reportId 長さ=${data?.size}")
         }
 
         override fun onVirtualCableUnplug(device: BluetoothDevice) {

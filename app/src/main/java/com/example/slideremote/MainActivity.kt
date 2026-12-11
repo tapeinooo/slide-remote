@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = hasPermissions()
-        if (granted) controller.start()
+        if (granted) (application as SlideRemoteApp).enter()
     }
     private val pickLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) (application as SlideRemoteApp).notes.import(uri)
@@ -101,12 +101,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         granted = hasPermissions()
-        if (granted) controller.start()
+        if (granted) (application as SlideRemoteApp).enter()
     }
 
-    // 画面を離れると Android が HID アプリを解除するので止める
     override fun onStop() {
-        controller.stop()
+        val app = application as SlideRemoteApp
+        if (isFinishing) app.shutdown() else app.leave()
         super.onStop()
     }
 

@@ -1,6 +1,9 @@
 package com.example.slideremote
 
 import android.app.Application
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 
 /** HidController と NotesStore を Activity の作り直しをまたいで保持する */
 class SlideRemoteApp : Application() {
@@ -8,6 +11,32 @@ class SlideRemoteApp : Application() {
         private set
     lateinit var notes: NotesStore
         private set
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val leaveTask = Runnable { shutdown() }
+
+    /** 画面が出た：開始して、離れても登録が消えないようにする */
+    fun enter() {
+        handler.removeCallbacks(leaveTask)
+        try {
+            startForegroundService(Intent(this, KeepService::class.java))
+        } catch (_: RuntimeException) {
+        }
+        controller.start()
+    }
+
+    /** 画面を離れた：10分戻らなければ終わる */
+    fun leave() {
+        controller.note("画面を離れた")
+        handler.removeCallbacks(leaveTask)
+        handler.postDelayed(leaveTask, 10 * 60_000L)
+    }
+
+    fun shutdown() {
+        handler.removeCallbacks(leaveTask)
+        controller.stop()
+        stopService(Intent(this, KeepService::class.java))
+    }
 
     override fun onCreate() {
         super.onCreate()

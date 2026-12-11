@@ -118,7 +118,7 @@ internal fun androidx.compose.foundation.layout.ColumnScope.NotesBody(
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            text = { Text("ファイルを選ぶ間、PCとの接続が切れます") },
+            text = { Text("ファイルを選ぶ間、PCとの接続が切れることがあります") },
             confirmButton = { TextButton({ confirm = false; onPickFile() }) { Text("選ぶ") } },
             dismissButton = { TextButton({ confirm = false }) { Text("やめる") } },
         )

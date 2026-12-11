@@ -18,7 +18,7 @@ https://raw.githubusercontent.com/tapeinooo/app-rules/main/RULES.md を開く）
 - PowerPoint と、Chrome/Edge の HTML スライドショーの両方で使う。
 - 操作：次へ＝→、戻る＝←、黒画面＝B、全画面＝F（HTMLのみ）、開始＝F5、終了＝Esc（長押しのみ）、最初へ＝Home、最後へ＝End。音量キーは上＝戻る、下＝次へ。
 - 連打よけ：0.3秒以内の連続入力を無視（設定で切り替え。初期値オン）。カンペは Home・F5 で最初、End で最後のスライドに合わせる。
-- 画面を離れると Android が HID 登録を解除するので、onStart で登録・onStop で解除する。
+- 画面を離れると Android が HID 登録を解除するので、KeepService（connectedDevice の前面サービス）で保つ。10分戻らない・2回戻る・最近のアプリから消す、で終了する。
 - 切断中のキーは捨てる（再接続時にまとめて進むのを防ぐ）。切れたら 1・2・4・8・以後10秒の間隔で再接続する。
 - 更新の知らせは接続中（発表中）は出さない。
 - 手元のビルドは JDK 17（README 参照）。Mac 標準の JDK 27 では通らない。
