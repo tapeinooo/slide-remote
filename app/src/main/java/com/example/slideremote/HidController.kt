@@ -14,6 +14,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -22,6 +23,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executor
 
 sealed interface UiState {
@@ -75,11 +79,46 @@ class HidController(private val app: Context) {
     private val _lost = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val lost: SharedFlow<Unit> = _lost
 
+    /** つながってもすぐ切れるのが続いている */
+    private val _unstable = MutableStateFlow(false)
+    val unstable: StateFlow<Boolean> = _unstable
+    private var stable = false
+    private var shortCount = 0
+    private val stableTask = Runnable {
+        stable = true
+        attempt = 0
+        setShortCount(0)
+        log("安定")
+    }
+
+    private fun setShortCount(n: Int) {
+        shortCount = n
+        _unstable.value = n >= 3
+    }
+
+    /** 接続の記録（機器の名前や番号は入れない） */
+    private val logs = ArrayDeque<String>()
+
+    private fun log(s: String) {
+        logs.addLast(SimpleDateFormat("HH:mm:ss.SSS", Locale.JAPAN).format(Date()) + " " + s)
+        while (logs.size > 120) logs.removeFirst()
+    }
+
+    fun logText(): String =
+        "版 ${BuildConfig.VERSION_NAME} / ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE}\n" +
+            logs.joinToString("\n")
+
+    private fun tag(d: BluetoothDevice) = guard {
+        (if (d == target) "相手" else "別の機器") + " 登録=${d.bondState} 種類=${d.bluetoothClass?.majorDeviceClass}"
+    } ?: ""
+
     fun clearDrops() { _drops.value = Drops() }
 
     private fun recordDrop() {
         _drops.value = Drops(_drops.value.count + 1, System.currentTimeMillis())
-        _lost.tryEmit(Unit)
+        log(if (stable) "切断" else "すぐ切断")
+        // 激しく切れている間は振動しない
+        if (stable) _lost.tryEmit(Unit)
     }
 
     private var started = false
@@ -141,6 +180,7 @@ class HidController(private val app: Context) {
             return
         }
         started = true
+        log("開始")
         if (!receiverRegistered) {
             ContextCompat.registerReceiver(
                 app, stateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
@@ -152,6 +192,8 @@ class HidController(private val app: Context) {
     }
 
     fun stop() {
+        log("停止（画面を離れた）")
+        setShortCount(0)
         shutdown()
         _state.value = UiState.Stopped
     }
@@ -175,6 +217,8 @@ class HidController(private val app: Context) {
         if (started && connected != null) recordDrop()
         connected = null
         connecting = false
+        stable = false
+        handler.removeCallbacks(stableTask)
         val s = session ?: return
         session = null
         s.closed = true
@@ -239,6 +283,7 @@ class HidController(private val app: Context) {
     /** 登録の失敗：作り直しをバックオフで繰り返す */
     private fun registrationFailed() {
         if (!started) return
+        log("キーボード登録の失敗・解除")
         teardown()
         _state.value = UiState.RegisterFailed
         scheduleRetry {
@@ -251,13 +296,14 @@ class HidController(private val app: Context) {
     private fun callback(s: Session) = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             if (session !== s) return
+            log("キーボード登録=$registered")
             if (!registered) {
                 s.registered = false
                 registrationFailed()
                 return
             }
             s.registered = true
-            attempt = 0
+            if (shortCount == 0) attempt = 0
             val hid = s.hid ?: return
             val existing = guard { hid.connectedDevices.firstOrNull() }
             if (existing != null) {
@@ -276,6 +322,7 @@ class HidController(private val app: Context) {
 
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
             if (session !== s) return
+            log("状態=$state（0切断 1接続中 2接続 3切断中） ${tag(device)}")
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> adopt(device)
                 BluetoothProfile.STATE_CONNECTING -> {
@@ -285,8 +332,13 @@ class HidController(private val app: Context) {
                     markConnecting()
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    var short = false
                     if (device == connected) {
                         recordDrop()
+                        short = !stable
+                        stable = false
+                        handler.removeCallbacks(stableTask)
+                        setShortCount(if (short) shortCount + 1 else 0)
                         connected = null
                         clearSendState()
                     }
@@ -294,23 +346,36 @@ class HidController(private val app: Context) {
                     connecting = false
                     handler.removeCallbacks(watchdog)
                     _state.value = UiState.Disconnected(nameOf(device))
-                    scheduleRetry { connectTarget() }
+                    if (short) scheduleRetry(ReconnectPolicy.unstableDelayMs(shortCount)) { connectTarget() }
+                    else scheduleRetry { connectTarget() }
                 }
             }
         }
 
         override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
             if (session !== s) return
-            guard { s.hid?.replyReport(device, type, id, HidKeyboard.releaseReport()) }
+            log("GetReport type=$type id=$id")
+            guard {
+                val hid = s.hid ?: return@guard
+                when {
+                    id.toInt() != HidKeyboard.REPORT_ID && id.toInt() != 0 ->
+                        hid.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
+                    type == BluetoothHidDevice.REPORT_TYPE_INPUT -> hid.replyReport(device, type, id, HidKeyboard.releaseReport())
+                    type == BluetoothHidDevice.REPORT_TYPE_OUTPUT -> hid.replyReport(device, type, id, ByteArray(1))
+                    else -> hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                }
+            }
         }
 
         override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray?) {
             if (session !== s) return
+            log("SetReport type=$type id=$id")
             guard { s.hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
         }
 
         override fun onVirtualCableUnplug(device: BluetoothDevice) {
             if (session !== s) return
+            log("PC側で登録解除 ${tag(device)}")
             if (device != target && device != connected) return
             if (device == connected) recordDrop()
             prefs.edit().remove(KEY_ADDRESS).apply()
@@ -331,12 +396,14 @@ class HidController(private val app: Context) {
         target = device
         connected = device
         connecting = false
-        attempt = 0
+        // 再試行の間隔は、しばらく切れずに続いてから戻す（つながる→すぐ切れるの激しい繰り返しを防ぐ）
+        stable = false
+        handler.removeCallbacks(stableTask)
+        handler.postDelayed(stableTask, ReconnectPolicy.STABLE_MS)
         cancelRetry()
         handler.removeCallbacks(watchdog)
         prefs.edit().putString(KEY_ADDRESS, device.address).apply()
         _state.value = UiState.Connected(nameOf(device))
-        guard { session?.hid?.sendReport(device, HidKeyboard.REPORT_ID, HidKeyboard.releaseReport()) }
     }
 
     private fun markConnecting() {
@@ -350,6 +417,7 @@ class HidController(private val app: Context) {
         val t = target
         if (!started || connected != null || t == null) return@Runnable
         connecting = false
+        log("接続の時間切れ")
         guard { session?.hid?.disconnect(t) }
         _state.value = UiState.Disconnected(nameOf(t))
         scheduleRetry { connectTarget() }
@@ -366,6 +434,7 @@ class HidController(private val app: Context) {
         }
         if (connected == t || connecting) return
         val ok = guard { hid.connect(t) } ?: return
+        log("スマホから接続=$ok")
         if (ok) {
             markConnecting()
         } else {
@@ -374,14 +443,16 @@ class HidController(private val app: Context) {
         }
     }
 
-    private fun scheduleRetry(action: () -> Unit) {
+    private fun scheduleRetry(delayMs: Long? = null, action: () -> Unit) {
         if (!started || retryTask != null) return
         val task = Runnable {
             retryTask = null
             action()
         }
         retryTask = task
-        handler.postDelayed(task, ReconnectPolicy.delayMs(attempt++))
+        val wait = delayMs ?: ReconnectPolicy.delayMs(attempt++)
+        log("${wait / 1000}秒後に再試行")
+        handler.postDelayed(task, wait)
     }
 
     private fun cancelRetry() {
@@ -391,7 +462,9 @@ class HidController(private val app: Context) {
 
     fun reconnectNow() {
         if (!started) return
+        log("再接続ボタン")
         attempt = 0
+        setShortCount(0)
         cancelRetry()
         if (session?.registered == true) connectTarget() else {
             teardown()
@@ -422,7 +495,9 @@ class HidController(private val app: Context) {
         }
         target = device
         prefs.edit().putString(KEY_ADDRESS, device.address).apply()
+        log("PCを選択")
         attempt = 0
+        setShortCount(0)
         cancelRetry()
         connecting = false
         handler.removeCallbacks(watchdog)

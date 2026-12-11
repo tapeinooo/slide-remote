@@ -1,5 +1,7 @@
 package com.example.slideremote
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -152,6 +154,13 @@ private fun MainPanel(
             TextButton(onClick = { showPair = true }) { Text("ペアリング", fontSize = 12.sp) }
         }
         StatusBar(state, onEnableBluetooth, compact = notesMode)
+        val unstable by controller.unstable.collectAsState()
+        if (unstable) {
+            Text(
+                "つながってもすぐ切れています。Windows とスマホの両方で登録を削除し、このアプリを開いたままペアリングし直してください。",
+                color = Amber, fontSize = 14.sp,
+            )
+        }
         val drops by controller.drops.collectAsState()
         if (drops.count > 0) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -187,6 +196,12 @@ private fun MainPanel(
                         Text("連打よけ（0.3秒以内の連続入力を無視）", Modifier.weight(1f))
                         Switch(checked = debounce, onCheckedChange = { controller.setDebounce(it) })
                     }
+                    val context = LocalContext.current
+                    OutlinedButton(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("接続の記録", controller.logText()))
+                        Toast.makeText(context, "コピーしました", Toast.LENGTH_SHORT).show()
+                    }) { Text("接続の記録をコピー") }
                 }
             },
             confirmButton = { TextButton(onClick = { showUpdate = false }) { Text("閉じる") } },

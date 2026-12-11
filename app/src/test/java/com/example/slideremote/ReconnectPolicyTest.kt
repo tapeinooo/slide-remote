@@ -12,4 +12,12 @@ class ReconnectPolicyTest {
     @Test fun hugeAttemptIsCapped() {
         assertEquals(10_000L, ReconnectPolicy.delayMs(1000))
     }
+
+    @Test
+    fun unstableBacksOffTo30s() {
+        org.junit.Assert.assertEquals(
+            listOf(3_000L, 6_000L, 12_000L, 20_000L, 30_000L, 30_000L),
+            (1..6).map { ReconnectPolicy.unstableDelayMs(it) },
+        )
+    }
 }
