@@ -11,6 +11,8 @@ class SlideRemoteApp : Application() {
         private set
     lateinit var notes: NotesStore
         private set
+    lateinit var bgm: BgmTracker
+        private set
 
     private val handler = Handler(Looper.getMainLooper())
     private val leaveTask = Runnable { shutdown() }
@@ -42,8 +44,10 @@ class SlideRemoteApp : Application() {
         super.onCreate()
         controller = HidController(this)
         notes = NotesStore(this)
+        bgm = BgmTracker(this)
         // 送れたキーでカンペの位置を動かす（B・F・Esc は動かさない）
         controller.onKeySent = { key ->
+            bgm.onSent(key)
             when (key) {
                 HidKeyboard.KEY_RIGHT -> notes.next()
                 HidKeyboard.KEY_LEFT -> notes.prev()

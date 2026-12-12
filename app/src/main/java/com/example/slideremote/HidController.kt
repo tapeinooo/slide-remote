@@ -549,7 +549,9 @@ class HidController(private val app: Context) {
     fun send(key: Byte): Boolean {
         if (connected == null || session?.hid == null) return false
         if (_debounce.value && !gate.accept(key, SystemClock.elapsedRealtime())) return false
-        keyQueue.addLast(key)
+        // BGM の音量は1回で2段ずつ（HTML の1段は細かいため）
+        val times = if (key == HidKeyboard.KEY_MINUS || key == HidKeyboard.KEY_EQUAL) BgmLevel.KEYS_PER_TAP else 1
+        repeat(times) { keyQueue.addLast(key) }
         if (!busy) pump()
         return true
     }

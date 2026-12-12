@@ -191,7 +191,8 @@ private fun MainPanel(
             }
             ToolKeys(controller, connected, oneRow = false)
             // オン/オフは止めてしまう操作なので、離していちばん下に置く
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(6.dp))
+            BgmStatus()
             SlideKey("BGM オン/オフ", connected, Modifier.height(52.dp), BgmColor, 16) { controller.send(HidKeyboard.KEY_M) }
         }
     }
@@ -283,10 +284,25 @@ internal fun ToolKeys(controller: HidController, connected: Boolean, oneRow: Boo
     keys.chunked(if (oneRow) 6 else 3).forEach { row -> KeyRow(controller, connected, row, oneRow) }
 }
 
+/** 推測した BGM の状態（PC からは分からないので、送ったキーから計算） */
+@Composable
+internal fun BgmStatus() {
+    val tracker = (LocalContext.current.applicationContext as SlideRemoteApp).bgm
+    val l by tracker.level.collectAsState()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "BGM：${if (l.on) "オン" else "オフ"}・音量 ${l.percent}%（推測）",
+            Modifier.weight(1f), color = if (l.on) Color.White else Color(0xFF8A9099), fontSize = 15.sp,
+        )
+        TextButton(onClick = { tracker.reset() }) { Text("表示を戻す", fontSize = 12.sp) }
+    }
+}
+
 /** BGM の操作（カンペ画面用の1列）。次へ・戻るから離して、いちばん下に置く。オン/オフの状態はアプリから分からないので1つのボタン */
 @Composable
 internal fun BgmKeys(controller: HidController, connected: Boolean, compact: Boolean) {
-    Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
+    Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
+    BgmStatus()
     KeyRow(
         controller, connected,
         listOf(
