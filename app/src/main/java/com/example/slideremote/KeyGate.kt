@@ -1,13 +1,13 @@
 package com.example.slideremote
 
-/** 連打よけ：前に受け付けてから INTERVAL_MS 以内の入力を捨てる */
+/** 連打よけ：同じキーを、前に受け付けてから INTERVAL_MS 以内に押したら捨てる（別のキーは捨てない） */
 class KeyGate {
-    private var last: Long? = null
+    private val last = HashMap<Byte, Long>()
 
-    fun accept(now: Long): Boolean {
-        val l = last
+    fun accept(key: Byte, now: Long): Boolean {
+        val l = last[key]
         if (l != null && now - l <= INTERVAL_MS) return false
-        last = now
+        last[key] = now
         return true
     }
 

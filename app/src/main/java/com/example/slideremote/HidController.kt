@@ -548,7 +548,7 @@ class HidController(private val app: Context) {
     /** 接続中のみ受け付ける。切断中のキーは捨てる（後でまとめて動かないように） */
     fun send(key: Byte): Boolean {
         if (connected == null || session?.hid == null) return false
-        if (_debounce.value && !gate.accept(SystemClock.elapsedRealtime())) return false
+        if (_debounce.value && !gate.accept(key, SystemClock.elapsedRealtime())) return false
         keyQueue.addLast(key)
         if (!busy) pump()
         return true

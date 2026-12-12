@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,6 +68,7 @@ private val Green = Color(0xFF2E7D32)
 private val Amber = Color(0xFFF9A825)
 private val Red = Color(0xFFC62828)
 private const val HOLD_MS = 700L
+private val BgmColor = Color(0xFF2F4F4B)
 
 @Composable
 fun SlideRemoteScreen(
@@ -179,8 +181,18 @@ private fun MainPanel(
             NotesBody(notes, controller, connected, onPickFile)
         } else {
             SlideKey("次へ →", connected, Modifier.weight(0.60f), Color(0xFF1565C0), 56) { controller.send(HidKeyboard.KEY_RIGHT) }
-            SlideKey("← 戻る", connected, Modifier.weight(0.25f), Color(0xFF455A64), 36) { controller.send(HidKeyboard.KEY_LEFT) }
+            // 戻るの右に BGM の音量（上＝上げる、下＝下げる）
+            Row(Modifier.weight(0.25f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SlideKey("← 戻る", connected, Modifier.weight(0.68f).fillMaxSize(), Color(0xFF455A64), 36) { controller.send(HidKeyboard.KEY_LEFT) }
+                Column(Modifier.weight(0.32f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SlideKey("BGM ＋", connected, Modifier.weight(1f), BgmColor, 16) { controller.send(HidKeyboard.KEY_EQUAL) }
+                    SlideKey("BGM −", connected, Modifier.weight(1f), BgmColor, 16) { controller.send(HidKeyboard.KEY_MINUS) }
+                }
+            }
             ToolKeys(controller, connected, oneRow = false)
+            // オン/オフは止めてしまう操作なので、離していちばん下に置く
+            Spacer(Modifier.height(14.dp))
+            SlideKey("BGM オン/オフ", connected, Modifier.height(52.dp), BgmColor, 16) { controller.send(HidKeyboard.KEY_M) }
         }
     }
 
@@ -268,18 +280,42 @@ internal fun ToolKeys(controller: HidController, connected: Boolean, oneRow: Boo
         "最後へ" to HidKeyboard.KEY_END,
         "終了\n長押し" to HidKeyboard.KEY_ESC,
     )
-    keys.chunked(if (oneRow) 6 else 3).forEach { row ->
-        Row(
-            Modifier.fillMaxWidth().height(if (oneRow) 52.dp else 60.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (oneRow) 5.dp else 10.dp),
-        ) {
-            row.forEach { (label, key) ->
-                val esc = key == HidKeyboard.KEY_ESC
-                SlideKey(
-                    label, connected, Modifier.weight(1f).fillMaxSize(),
-                    if (esc) Color(0xFF6D3B3B) else Color(0xFF37474F), if (oneRow) 12 else 16, hold = esc,
-                ) { controller.send(key) }
-            }
+    keys.chunked(if (oneRow) 6 else 3).forEach { row -> KeyRow(controller, connected, row, oneRow) }
+}
+
+/** BGM の操作（カンペ画面用の1列）。次へ・戻るから離して、いちばん下に置く。オン/オフの状態はアプリから分からないので1つのボタン */
+@Composable
+internal fun BgmKeys(controller: HidController, connected: Boolean, compact: Boolean) {
+    Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
+    KeyRow(
+        controller, connected,
+        listOf(
+            "BGM\nオン/オフ" to HidKeyboard.KEY_M,
+            "BGM\n音量 −" to HidKeyboard.KEY_MINUS,
+            "BGM\n音量 ＋" to HidKeyboard.KEY_EQUAL,
+        ),
+        compact, color = BgmColor,
+    )
+}
+
+@Composable
+private fun KeyRow(
+    controller: HidController,
+    connected: Boolean,
+    row: List<Pair<String, Byte>>,
+    compact: Boolean,
+    color: Color = Color(0xFF37474F),
+) {
+    Row(
+        Modifier.fillMaxWidth().height(if (compact) 50.dp else 58.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 10.dp),
+    ) {
+        row.forEach { (label, key) ->
+            val esc = key == HidKeyboard.KEY_ESC
+            SlideKey(
+                label, connected, Modifier.weight(1f).fillMaxSize(),
+                if (esc) Color(0xFF6D3B3B) else color, if (compact) 12 else 16, hold = esc,
+            ) { controller.send(key) }
         }
     }
 }

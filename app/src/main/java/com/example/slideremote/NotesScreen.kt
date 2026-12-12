@@ -106,6 +106,7 @@ internal fun androidx.compose.foundation.layout.ColumnScope.NotesBody(
         SlideKey("次へ →", connected, Modifier.weight(0.65f).fillMaxSize(), Color(0xFF1565C0), 40) { controller.send(HidKeyboard.KEY_RIGHT) }
     }
     ToolKeys(controller, connected, oneRow = true)
+    BgmKeys(controller, connected, compact = true)
 
     if (confirmStart) {
         AlertDialog(

@@ -11,6 +11,9 @@ object HidKeyboard {
     const val KEY_F5: Byte = 0x3E
     const val KEY_HOME: Byte = 0x4A
     const val KEY_END: Byte = 0x4D
+    const val KEY_M: Byte = 0x10
+    const val KEY_MINUS: Byte = 0x2D
+    const val KEY_EQUAL: Byte = 0x2E // 日本語配列のPCでは「^」になるが、スライド側は音量アップとして受け付ける
 
     /** ブート形式キーボード＋レポートID 1 */
     val DESCRIPTOR: ByteArray = intArrayOf(
