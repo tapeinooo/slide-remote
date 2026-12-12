@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -289,13 +290,26 @@ internal fun ToolKeys(controller: HidController, connected: Boolean, oneRow: Boo
 internal fun BgmStatus() {
     val tracker = (LocalContext.current.applicationContext as SlideRemoteApp).bgm
     val l by tracker.level.collectAsState()
+    val dim = Color(0xFF8A9099)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "BGM：${if (l.on) "オン" else "オフ"}・音量 ${l.percent}%（推測）",
-            Modifier.weight(1f), color = if (l.on) Color.White else Color(0xFF8A9099), fontSize = 15.sp,
+            "BGM ${if (l.on) "オン" else "オフ"}",
+            color = if (l.on) Color.White else dim, fontSize = 15.sp, fontWeight = FontWeight.Bold,
         )
+        // 音量ゲージ（オフのときは灰色）
+        Box(
+            Modifier.weight(1f).padding(horizontal = 10.dp).height(14.dp)
+                .clip(RoundedCornerShape(7.dp)).background(Color(0xFF2A2D33)),
+        ) {
+            Box(
+                Modifier.fillMaxWidth(l.volume.toFloat().coerceIn(0f, 1f)).fillMaxHeight()
+                    .clip(RoundedCornerShape(7.dp)).background(if (l.on) Color(0xFF4DB6AC) else Color(0xFF555A61)),
+            )
+        }
+        Text("${l.percent}%", color = if (l.on) Color.White else dim, fontSize = 15.sp)
         TextButton(onClick = { tracker.reset() }) { Text("表示を戻す", fontSize = 12.sp) }
     }
+    Text("推測の値です（ずれたら「表示を戻す」）", color = dim, fontSize = 11.sp)
 }
 
 /** BGM の操作（カンペ画面用の1列）。次へ・戻るから離して、いちばん下に置く。オン/オフの状態はアプリから分からないので1つのボタン */

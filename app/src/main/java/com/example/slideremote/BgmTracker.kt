@@ -23,9 +23,6 @@ data class BgmLevel(val volume: Double = START, val on: Boolean = true) {
         const val STEP = 0.1
         const val MIN = 0.05
         const val MAX = 1.0
-
-        /** ボタン1回で送る回数（HTML の1段は細かいので、2段ずつ動かす） */
-        const val KEYS_PER_TAP = 2
     }
 }
 
